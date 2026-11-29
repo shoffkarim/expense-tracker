@@ -50,6 +50,7 @@ func jsonResult(w http.ResponseWriter, value any, err error) {
 	reply(w, 200, value)
 }
 func registerDataAPI(mux *http.ServeMux, s *Store) {
+	registerExportAPI(mux, s)
 	registerGoalsAPI(mux, s)
 	registerLoansAPI(mux, s)
 	registerRulesAPI(mux, s)

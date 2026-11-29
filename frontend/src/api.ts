@@ -17,7 +17,7 @@ export type ImportResult = { id: number; saved: number; skipped: number };
 export class ApiError extends Error {
   constructor(message: string, public status = 0) { super(message); }
 }
-export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
@@ -28,10 +28,32 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError('Не удалось связаться с локальным сервером. Проверьте, что он запущен.');
   }
-  const payload = await response.json().catch(() => null) as T | { error?: string } | null;
-  if (!response.ok) throw new ApiError((payload as { error?: string } | null)?.error || 'Не удалось выполнить запрос.', response.status);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: string } | null;
+    throw new ApiError(payload?.error || 'Не удалось выполнить запрос.', response.status);
+  }
+  return response;
+}
+export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await request(path, method, body, signal);
+  const payload = await response.json().catch(() => null) as T | null;
   if (payload === null) throw new ApiError('Сервер вернул некорректный ответ. Повторите запрос.');
   return payload as T;
+}
+export async function downloadExcel() {
+  const response = await request('/export.xlsx');
+  const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'vypiska.xlsx';
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.append(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
 }
 export function parseStatement(file: File, accountId: number) {
   const body = new FormData(); body.append('file', file);

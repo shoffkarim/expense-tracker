@@ -3,7 +3,7 @@ import { LimitAmount, TotalLimitForm } from './Limits';
 import { TileCarousel } from './TileCarousel';
 import { ActionIcon, Title, Button, Switch } from '@mantine/core';
 import { SortableGroup, SortableCard } from './Sortable';
-import { api } from './api';
+import { api, downloadExcel } from './api';
 import { ErrorNotice, message } from './ui';
 import { useState } from 'react';
 import { type Account, type Category, type Operation, type Screen } from './api';
@@ -13,6 +13,19 @@ import { Icon, useMoney } from './ui';
 type Editor = { type: 'loan' } | { type: 'account'; value?: Account } | { type: 'category'; kind: 'expense' | 'income'; value?: Category } | { type: 'operation'; value?: Operation };
 export function Dashboard({ screen, onChanged }: { screen: Screen; onChanged: (notice: string) => void }) {
   const money = useMoney();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  async function exportData() {
+    setExportError('');
+    setExporting(true);
+    try {
+      await downloadExcel();
+    } catch (error) {
+      setExportError(message(error));
+    } finally {
+      setExporting(false);
+    }
+  }
   const [limitEditor,setLimitEditor]=useState(false);
   const [showLimits,setShowLimits]=useState(()=>{try{return localStorage.getItem('account-limits')==='true'}catch{return false}});
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -44,8 +57,12 @@ export function Dashboard({ screen, onChanged }: { screen: Screen; onChanged: (n
   return <><ErrorNotice error={error}/>
     <section className="overview-hero">
       <div><p className="eyebrow">Ваши деньги, перед глазами</p><Title order={1}>Обзор финансов</Title><p className="intro-copy">Счета — на сегодня. Доходы и расходы — за месяц.</p></div>
-      <Button type="button" className="primary-button" disabled={!accounts.length} onClick={() => setEditor({ type: 'operation' })}>+ Добавить операцию</Button>
+      <div className="goal-actions">
+        <Button type="button" variant="default" loading={exporting} onClick={() => void exportData()}>Скачать Excel</Button>
+        <Button type="button" className="primary-button" disabled={!accounts.length} onClick={() => setEditor({ type: 'operation' })}>+ Добавить операцию</Button>
+      </div>
     </section>
+    <ErrorNotice error={exportError} />
     <section className="balance-banner" aria-label="Общий баланс">
       <div><p>Общий баланс</p><strong>{money(screen.totalBalanceMinor)}</strong><span>На всех активных счетах · за всё время</span></div>
       <div className="balance-month"><span>{monthLabel}</span><div><p>Доход за месяц</p><strong>{monthlyTotal('income')}</strong></div><div><p>Расход за месяц</p><strong>{(()=>{const total=screen.categories.filter(c=>c.kind==='expense').reduce((sum,c)=>sum+BigInt(c.amountMinor),0n);return total>BigInt(Number.MAX_SAFE_INTEGER)?'Сумма вне допустимого диапазона':<LimitAmount amount={Number(total)} limit={screen.monthlyLimitMinor}/>})()}</strong><Button variant="subtle" onClick={()=>setLimitEditor(true)}>Настроить лимит</Button></div></div>
