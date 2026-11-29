@@ -76,11 +76,25 @@ func validateOperation(ctx context.Context, tx *sql.Tx, in OperationInput, old *
 			continue
 		}
 		var archived bool
-		if err := tx.QueryRowContext(ctx, "SELECT archived FROM accounts WHERE id=?", id).Scan(&archived); err != nil {
+		var accountType string
+		if err := tx.QueryRowContext(ctx, "SELECT archived,type FROM accounts WHERE id=?", id).Scan(&archived, &accountType); err != nil {
 			if err == sql.ErrNoRows {
 				return invalid("Выбранный счёт не найден.")
 			}
 			return err
+		}
+		if accountType == "goal" {
+			var start string
+			if err := tx.QueryRowContext(ctx, "SELECT start_date FROM goals WHERE account_id=?", id).Scan(&start); err != nil {
+				return err
+			}
+			now := time.Now()
+			if value, ok := ctx.Value(goalClockKey{}).(time.Time); ok {
+				now = value
+			}
+			if in.Date < start || in.Date > now.Format("2006-01-02") {
+				return invalid("Дата операции цели должна быть между датой создания цели и сегодняшним днём.")
+			}
 		}
 		// Existing historical links may remain archived, but cannot be newly selected.
 		if archived && (old == nil || (id != old.SourceAccountID && id != old.DestinationAccountID)) {
@@ -196,6 +210,7 @@ func insertOperation(ctx context.Context, tx *sql.Tx, in OperationInput, importI
 }
 
 func (s *Store) saveOperation(ctx context.Context, id int64, in OperationInput) (int64, error) {
+	ctx = context.WithValue(ctx, goalClockKey{}, s.now())
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if id == 0 {
 			var err error
@@ -208,6 +223,11 @@ func (s *Store) saveOperation(ctx context.Context, id int64, in OperationInput) 
 		}
 		if err = validateOperation(ctx, tx, in, &old); err != nil {
 			return err
+		}
+		if old.Kind != in.Kind || old.Date != in.Date || old.AmountMinor != in.AmountMinor || old.SourceAccountID != in.SourceAccountID || old.DestinationAccountID != in.DestinationAccountID {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM goal_payment_allocations WHERE transaction_id=?", id); err != nil {
+				return err
+			}
 		}
 		if err = applyChanges(ctx, tx, operationChange{old.OperationInput, -1}, operationChange{in, 1}); err != nil {
 			return err
@@ -232,6 +252,9 @@ func (s *Store) deleteOperation(ctx context.Context, id int64) error {
 			return err
 		}
 		if err = applyOperation(ctx, tx, old.OperationInput, -1); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM goal_payment_allocations WHERE transaction_id=?", id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE transactions SET deleted=1 WHERE id=?", id)

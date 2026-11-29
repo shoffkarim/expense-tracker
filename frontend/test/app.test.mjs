@@ -776,3 +776,30 @@ test('precision preference updates limit display without changing exceeded state
   await render(h(MoneyPrecision.Provider, {value:true}, h(LimitAmount,{amount:101,limit:100})));
   assert.match(document.getElementById('root').textContent, /1,01/);
 });
+
+test('goal schedule form preserves different monthly amounts and daily mode', async () => {
+  const {goalDraft,goalConfig}=await import('../src/GoalFields.tsx');
+  const draft=goalDraft();draft.target='10000';draft.deadline='2027-01-01';draft.days={'5':'100','20':'250,50'};
+  assert.deepEqual(goalConfig(draft).schedule.days,{'5':10000,'20':25050});
+  draft.mode='daily';draft.amount='10';assert.equal(goalConfig(draft).schedule.amountMinor,1000);assert.deepEqual(goalConfig(draft).schedule.days,{});
+  draft.amount='0';assert.throws(()=>goalConfig(draft));
+});
+
+test('goal card opens goal page and displays overdue, paid and forecast entries', async () => {
+  const config={targetMinor:100000,deadline:'2027-01-01',schedule:{mode:'daily',days:{},weekday:1,amountMinor:10000}};
+  const goal={...base.accounts[0],id:3,name:'Отпуск',type:'goal',goal:config,balanceMinor:10000};
+  const point={date:'2026-11-17',balanceMinor:10000,amountMinor:10000};
+  const view={config,start:'2026-11-16',today:'2026-11-17',balanceMinor:10000,overdueMinor:10000,deadlineBalanceMinor:100000,forecastDate:'2027-01-02',achieved:false,horizonExceeded:false,actual:[point],forecast:[point,{date:'2027-01-02',balanceMinor:100000,amountMinor:10000}],baseline:[point],total:3};
+  const original=respond;
+  respond=async(url,options,request)=>{
+    if(url==='/api/dashboard')return ok({...base,accounts:[...base.accounts,goal]});
+    if(url==='/api/goals/3')return ok(view);
+    if(url.startsWith('/api/goals/3/installments'))return ok({installments:[{date:'2026-11-15',amountMinor:10000,paidMinor:10000,status:'paid',payments:[{transactionId:1,date:'2026-11-15',amountMinor:10000}]},{date:'2026-11-16',amountMinor:10000,paidMinor:0,status:'overdue',payments:[]},{date:'2026-11-18',amountMinor:10000,paidMinor:0,status:'pending',payments:[]}],page:1,pageSize:50,total:3});
+    return original(url,options,request);
+  };
+  await render(h(App));assert.ok(document.querySelector('a[href="#/goals/3"]'));
+  await navigate('#/goals/3');
+  assert.match(document.body.textContent,/Просрочено/);assert.ok(document.querySelector('.goal-paid'));assert.ok(document.querySelector('.goal-overdue'));assert.ok(document.querySelector('svg[aria-label="Сумма накопления по датам"]'));
+  await click(button('Изменить сумму'));await change(field('Сумма, ₽'),'250');await submit();
+  const updated=requests.find(r=>r.method==='PUT'&&r.url==='/api/goals/3/installments/2026-11-18');assert.equal(updated.body.amountMinor,25000);
+});

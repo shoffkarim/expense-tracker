@@ -50,6 +50,7 @@ func jsonResult(w http.ResponseWriter, value any, err error) {
 	reply(w, 200, value)
 }
 func registerDataAPI(mux *http.ServeMux, s *Store) {
+	registerGoalsAPI(mux, s)
 	registerRulesAPI(mux, s)
 	registerOrderAPI(mux, s)
 	mux.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) { out, err := s.tags(r.Context()); jsonResult(w, out, err) })
@@ -164,6 +165,23 @@ func registerDataAPI(mux *http.ServeMux, s *Store) {
 			return
 		}
 		out, err := s.history(r.Context(), HistoryFilter{AccountID: account, CategoryID: category, Tag: query.Get("tag"), From: query.Get("from"), To: query.Get("to"), Page: int(page)})
+		jsonResult(w, out, err)
+	})
+	mux.HandleFunc("GET /api/transactions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		var out Operation
+		err := s.write(r.Context(), func(tx *sql.Tx) error {
+			var err error
+			out, err = scanOperation(tx.QueryRowContext(r.Context(), "SELECT "+operationColumns+" FROM transactions WHERE id=? AND deleted=0", id))
+			if err != nil {
+				return err
+			}
+			out.Tags, err = operationTags(r.Context(), tx, id)
+			return err
+		})
 		jsonResult(w, out, err)
 	})
 	mux.HandleFunc("POST /api/transactions", func(w http.ResponseWriter, r *http.Request) {

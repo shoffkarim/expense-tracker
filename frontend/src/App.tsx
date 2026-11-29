@@ -1,3 +1,4 @@
+import { GoalScreen } from './GoalScreen';
 import { AnalyticsScreen } from './AnalyticsScreen';
 import { Button, Container, Notification, Switch } from '@mantine/core';
 import { TagProvider } from './Tags';
@@ -9,7 +10,7 @@ import { Dashboard } from './Dashboard';
 import { ImportScreen } from './ImportScreen';
 import { ErrorNotice, message, today, MoneyPrecision } from './ui';
 
-const currentPage = () => window.location.hash.split('?')[0] === '#/analytics' ? 'analytics' : window.location.hash.split('?')[0] === '#/history' ? 'history' : window.location.hash.split('?')[0] === '#/rules' ? 'rules' : window.location.hash.split('?')[0] === '#/import' ? 'import' : 'dashboard';
+const currentPage = () => /^#\/goals\/\d+$/.test(window.location.hash) ? 'goal' : window.location.hash.split('?')[0] === '#/analytics' ? 'analytics' : window.location.hash.split('?')[0] === '#/history' ? 'history' : window.location.hash.split('?')[0] === '#/rules' ? 'rules' : window.location.hash.split('?')[0] === '#/import' ? 'import' : 'dashboard';
 export function App() {
   const [showKopecks,setShowKopecks] = useState(()=>{try{return localStorage.getItem('show-kopecks') !== 'false'}catch{return true}});
   const [route, setRoute] = useState(() => window.location.hash);
@@ -33,9 +34,9 @@ export function App() {
     return () => controller.abort();
   }, [revision]);
   useEffect(() => {
-    let month = today().slice(0, 7);
-    const refresh = () => { month = today().slice(0, 7); setRevision(v => v + 1); };
-    const timer = window.setInterval(() => { if (today().slice(0, 7) !== month) refresh(); }, 30_000);
+    let month = today();
+    const refresh = () => { month = today(); setRevision(v => v + 1); };
+    const timer = window.setInterval(() => { if (today() !== month) refresh(); }, 30_000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
@@ -53,7 +54,8 @@ export function App() {
     <div hidden={page !== 'dashboard'}>{screen ? <Dashboard screen={screen} onChanged={changed} /> : !error && <p className="loading-note" role="status">Загружаем ваши данные…</p>}</div>
     <div hidden={page !== 'import'}><ImportScreen draft={draft} setDraft={setDraft} active={page === 'import'} revision={revision} onChanged={changed} /></div>
     {page === 'history' && screen && <HistoryScreen key={route} initialFilter={{ tag: new URLSearchParams(route.split('?')[1]).get('tag') || '', accountId: new URLSearchParams(route.split('?')[1]).get('accountId') || '', categoryId: new URLSearchParams(route.split('?')[1]).get('categoryId') || '' }} screen={screen} onChanged={changed} />}
-    {page === 'analytics' && screen && <AnalyticsScreen screen={screen} revision={revision} />}
+{page === 'goal' && screen && <GoalScreen key={route} id={Number(route.split('/')[2])} screen={screen} revision={revision} onChanged={changed}/> }
+        {page === 'analytics' && screen && <AnalyticsScreen screen={screen} revision={revision} />}
     {page === 'rules' && screen && <Rules screen={screen} onChanged={changed} />}
     <footer><span>Ваши данные остаются на этом компьютере.</span><span>Счета, операции и категории хранятся локально.</span></footer>
   </Container></TagProvider></MoneyPrecision.Provider>;

@@ -1,15 +1,18 @@
+import { GoalFields, goalConfig, goalDraft } from './GoalFields';
 import { LimitField, limitValue } from './Limits';
 import { useConfirm } from './Confirm';
 import { TextInput, Button, Textarea } from '@mantine/core';
 import { Choice, CalendarInput } from './Controls';
 import { TagInput } from './Tags';
 import { useState, type FormEvent } from 'react';
-import { api, type Account, type Category, type Kind, type Operation, type OperationInput, type Screen } from './api';
-import { Appearance, ErrorNotice, Modal, message, useMoney, moneyInput, cleanMoneyInput, parseMoneyInput, today } from './ui';
+import { api, type Account, type GoalView, type Category, type Kind, type Operation, type OperationInput, type Screen } from './api';
+import { Appearance, ErrorNotice, Modal, message, dateLabel, useMoney, moneyInput, cleanMoneyInput, parseMoneyInput, today } from './ui';
 
 type FormProps = { onClose: () => void; onSaved: (notice: string) => void };
 export function AccountForm({ account, onClose, onSaved }: FormProps & { account?: Account }) {
   const money = useMoney();
+  const [accountType,setAccountType]=useState(account?.type || 'regular');
+  const [goal,setGoal]=useState(()=>goalDraft(account?.goal));
  const { confirm, confirming } = useConfirm();
   const [limit,setLimit]=useState(account?.monthlyLimitMinor == null ? '' : moneyInput(account.monthlyLimitMinor));
   const [name, setName] = useState(account?.name || '');
@@ -21,7 +24,13 @@ export function AccountForm({ account, onClose, onSaved }: FormProps & { account
   async function save(event: FormEvent) {
     event.preventDefault(); if (busy || confirming) return; setError(''); setBusy(true);
     try {
-      await api(`/accounts${account ? `/${account.id}` : ''}`, account ? 'PATCH' : 'POST', { monthlyLimitMinor:limitValue(limit), name, color, icon, balanceMinor: parseMoneyInput(balance, true) });
+      if (!account && accountType === 'goal') {
+        const preview = await api<GoalView>('/goals/preview','POST',{...goalConfig(goal),initialMinor:parseMoneyInput(balance,true)});
+        const forecast = preview.achieved ? 'Цель уже достигнута.' : preview.forecastDate ? `Прогноз достижения: ${dateLabel(preview.forecastDate)}.` : 'Цель не достигается за 100 лет.';
+        if (!await confirm(`${forecast} К желаемому сроку: ${money(preview.deadlineBalanceMinor)}. Создать цель?`)) return;
+      }
+      if(account?.goal && JSON.stringify(account.goal.schedule)!==JSON.stringify(goalConfig(goal).schedule) && !await confirm('Новое расписание действует с завтрашнего дня. Разовые суммы для удалённых дат будут отменены. Сохранить изменения?')) return;
+      await api(`/accounts${account ? `/${account.id}` : ''}`, account ? 'PATCH' : 'POST', { type:accountType, ...(accountType==='goal'?{goal:goalConfig(goal)}:{}), monthlyLimitMinor:accountType==='goal'?null:limitValue(limit), name, color, icon, balanceMinor: parseMoneyInput(balance, true) });
       onSaved(account ? 'Счёт обновлён.' : 'Счёт создан.'); onClose();
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
@@ -32,10 +41,11 @@ export function AccountForm({ account, onClose, onSaved }: FormProps & { account
   }
   return <Modal title={account ? 'Редактировать счёт' : 'Новый счёт'} busy={busy || confirming} onClose={onClose}><form onSubmit={save}>
     <fieldset disabled={busy || confirming}>
+      {!account&&<Choice label="Тип счёта" value={accountType} onChange={e=>setAccountType(e.target.value as 'regular'|'goal')}><option value="regular">Обычный счёт</option><option value="goal">Цель</option></Choice>}
       <TextInput label="Название" className="field" autoFocus data-autofocus required maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Например, основная карта" disabled={busy || confirming} />
-      <TextInput label={account ? 'Текущий баланс, ₽' : 'Начальный баланс, ₽'} className="field" required inputMode="decimal" value={balance} onChange={e => setBalance(cleanMoneyInput(e.target, true))} disabled={busy || confirming} />
-      <p className="field-note">{account ? 'Изменение остатка не учитывается в доходах и расходах.' : 'Каждая сохранённая операция изменит этот остаток, независимо от её даты.'}</p>
-      <LimitField value={limit} onChange={setLimit}/>
+      <TextInput label={account ? 'Текущий баланс, ₽' : 'Начальный баланс, ₽'} className="field" readOnly={!!account && accountType==='goal'} required inputMode="decimal" value={balance} onChange={e => setBalance(cleanMoneyInput(e.target, true))} disabled={busy || confirming} />
+      <p className="field-note">{accountType==='goal' && account ? 'Баланс цели меняется через операции.' : account ? 'Изменение остатка не учитывается в доходах и расходах.' : 'Каждая сохранённая операция изменит этот остаток, независимо от её даты.'}</p>
+      {accountType==='goal'?<GoalFields draft={goal} onChange={setGoal} initial={balance} editing={!!account}/>:<LimitField value={limit} onChange={setLimit}/>}
       <Appearance disabled={busy || confirming} color={color} icon={icon} onColor={setColor} onIcon={setIcon} />
       <ErrorNotice error={error} />
       <div className="form-actions">{account && <Button color="red" variant="light" type="button" className="danger-button" onClick={() => void archive()}>В архив</Button>}<Button className="primary-button" type="submit">{busy ? 'Сохраняем…' : 'Сохранить'}</Button></div>
@@ -68,13 +78,13 @@ export function CategoryForm({ category, kind, onClose, onSaved }: FormProps & {
   </fieldset></form></Modal>;
 }
 
-export function OperationForm({ operation, screen, onClose, onSaved }: FormProps & { operation?: Operation; screen: Screen }) {
+export function OperationForm({ operation, initial, screen, onClose, onSaved }: FormProps & { operation?: Operation; initial?: Partial<OperationInput>; screen: Screen }) {
  const { confirm, confirming } = useConfirm();
-  const [kind, setKind] = useState<Kind>(operation?.kind || 'expense');
-  const [date, setDate] = useState(operation?.date || today());
-  const [amount, setAmount] = useState(operation ? moneyInput(operation.amountMinor) : '');
-  const [source, setSource] = useState(operation?.sourceAccountId || 0);
-  const [destination, setDestination] = useState(operation?.destinationAccountId || 0);
+  const [kind, setKind] = useState<Kind>(operation?.kind || initial?.kind || 'expense');
+  const [date, setDate] = useState(operation?.date || initial?.date || today());
+  const [amount, setAmount] = useState(operation ? moneyInput(operation.amountMinor) : initial?.amountMinor ? moneyInput(initial.amountMinor) : '');
+  const [source, setSource] = useState(operation?.sourceAccountId || initial?.sourceAccountId || 0);
+  const [destination, setDestination] = useState(operation?.destinationAccountId || initial?.destinationAccountId || 0);
   const [category, setCategory] = useState(operation?.categoryId || 0);
   const [description, setDescription] = useState(operation?.description || '');
   const [tags, setTags] = useState<string[]>(operation?.tags || []);

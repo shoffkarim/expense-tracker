@@ -73,11 +73,19 @@ func (s *Store) migrate() error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version > 6 {
+		if version > 8 {
 			return errors.New("база создана более новой версией приложения")
 		}
-		if version == 6 {
+		if version == 8 {
 			return nil
+		}
+		if version == 7 {
+			_, err := tx.Exec(goalAllocationsSchema)
+			return err
+		}
+		if version == 6 {
+			_, err := tx.Exec(goalsSchema)
+			return err
 		}
 		if version == 5 {
 			_, err := tx.Exec("ALTER TABLE accounts ADD COLUMN monthly_limit_minor INTEGER; ALTER TABLE categories ADD COLUMN monthly_limit_minor INTEGER; CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), monthly_limit_minor INTEGER); INSERT INTO settings(id) VALUES(1); PRAGMA user_version=6;")
@@ -137,7 +145,7 @@ func (s *Store) migrate() error {
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 6 {
+	if version < 8 {
 		return s.migrate()
 	}
 	return nil
@@ -156,18 +164,22 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 type Account struct {
-	MonthlyExpenseMinor int64  `json:"monthlyExpenseMinor"`
-	MonthlyLimitMinor   *int64 `json:"monthlyLimitMinor"`
-	DashboardPosition   int64  `json:"dashboardPosition"`
-	ID                  int64  `json:"id"`
-	Name                string `json:"name"`
-	Color               string `json:"color"`
-	Icon                string `json:"icon"`
-	InitialBalanceMinor int64  `json:"initialBalanceMinor"`
-	BalanceMinor        int64  `json:"balanceMinor"`
-	Archived            bool   `json:"archived"`
+	Type                string      `json:"type"`
+	Goal                *GoalConfig `json:"goal,omitempty"`
+	MonthlyExpenseMinor int64       `json:"monthlyExpenseMinor"`
+	MonthlyLimitMinor   *int64      `json:"monthlyLimitMinor"`
+	DashboardPosition   int64       `json:"dashboardPosition"`
+	ID                  int64       `json:"id"`
+	Name                string      `json:"name"`
+	Color               string      `json:"color"`
+	Icon                string      `json:"icon"`
+	InitialBalanceMinor int64       `json:"initialBalanceMinor"`
+	BalanceMinor        int64       `json:"balanceMinor"`
+	Archived            bool        `json:"archived"`
 }
 type AccountInput struct {
+	Type              string        `json:"type"`
+	Goal              *GoalConfig   `json:"goal,omitempty"`
 	MonthlyLimitMinor OptionalLimit `json:"monthlyLimitMinor"`
 	Name              string        `json:"name"`
 	Color             string        `json:"color"`
@@ -216,13 +228,13 @@ func validAppearance(name, color, icon string) error {
 func (s *Store) screen(ctx context.Context, activeOnly bool) (Screen, error) {
 	out := Screen{Month: s.now().Format("2006-01"), Accounts: []Account{}, Categories: []Category{}}
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT id,name,color,icon,initial_balance_minor,balance_minor,archived,dashboard_position,monthly_limit_minor FROM accounts ORDER BY archived,id")
+		rows, err := tx.QueryContext(ctx, "SELECT id,name,color,icon,initial_balance_minor,balance_minor,archived,dashboard_position,monthly_limit_minor,type FROM accounts ORDER BY archived,id")
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var a Account
-			if err = rows.Scan(&a.ID, &a.Name, &a.Color, &a.Icon, &a.InitialBalanceMinor, &a.BalanceMinor, &a.Archived, &a.DashboardPosition, &a.MonthlyLimitMinor); err != nil {
+			if err = rows.Scan(&a.ID, &a.Name, &a.Color, &a.Icon, &a.InitialBalanceMinor, &a.BalanceMinor, &a.Archived, &a.DashboardPosition, &a.MonthlyLimitMinor, &a.Type); err != nil {
 				rows.Close()
 				return err
 			}
@@ -265,6 +277,13 @@ func (s *Store) screen(ctx context.Context, activeOnly bool) (Screen, error) {
 			return err
 		}
 		for i := range out.Accounts {
+			if out.Accounts[i].Type == "goal" {
+				g, err := loadGoal(ctx, tx, out.Accounts[i].ID)
+				if err != nil {
+					return err
+				}
+				out.Accounts[i].Goal = &g.Config
+			}
 			r, err := tx.QueryContext(ctx, "SELECT amount_minor FROM transactions WHERE deleted=0 AND kind='expense' AND source_account_id=? AND substr(date,1,7)=?", out.Accounts[i].ID, out.Month)
 			if err != nil {
 				return err
@@ -310,6 +329,28 @@ func (s *Store) saveAccount(ctx context.Context, id int64, in AccountInput) (int
 		return 0, err
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if in.Type == "" {
+			in.Type = "regular"
+			if id != 0 {
+				if err := tx.QueryRowContext(ctx, "SELECT type FROM accounts WHERE id=?", id).Scan(&in.Type); err != nil {
+					return err
+				}
+			}
+		}
+		if in.Type != "regular" && in.Type != "goal" {
+			return invalid("Неизвестный тип счёта.")
+		}
+		if in.Type == "regular" && in.Goal != nil {
+			return invalid("Настройки цели требуют тип Цель.")
+		}
+		if in.Type == "goal" {
+			if in.Goal == nil {
+				return invalid("Укажите настройки цели.")
+			}
+			if err := in.Goal.validate(s.now()); err != nil {
+				return err
+			}
+		}
 		if id == 0 {
 			result, err := tx.ExecContext(ctx, "INSERT INTO accounts(name,color,icon,initial_balance_minor,balance_minor) VALUES(?,?,?,?,?)", strings.TrimSpace(in.Name), in.Color, in.Icon, in.BalanceMinor, in.BalanceMinor)
 			if err != nil {
@@ -319,15 +360,41 @@ func (s *Store) saveAccount(ctx context.Context, id int64, in AccountInput) (int
 			if err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, "UPDATE accounts SET type=? WHERE id=?", in.Type, id); err != nil {
+				return err
+			}
+			if in.Type == "goal" {
+				if in.BalanceMinor < 0 {
+					return invalid("Начальный остаток цели не может быть отрицательным.")
+				}
+				if err := saveGoal(ctx, tx, id, *in.Goal, s.now(), true); err != nil {
+					return err
+				}
+			}
 			return saveLimit(ctx, tx, "accounts", id, in.MonthlyLimitMinor)
 		}
 		var before int64
+		var oldType string
+		if err := tx.QueryRowContext(ctx, "SELECT type FROM accounts WHERE id=?", id).Scan(&oldType); err != nil {
+			return err
+		}
+		if oldType != in.Type {
+			return invalid("Тип существующего счёта менять нельзя.")
+		}
 		var archived bool
 		if err := tx.QueryRowContext(ctx, "SELECT balance_minor,archived FROM accounts WHERE id=?", id).Scan(&before, &archived); err != nil {
 			return err
 		}
 		if archived {
 			return conflict("Счёт находится в архиве.")
+		}
+		if in.Type == "goal" {
+			if before != in.BalanceMinor {
+				return invalid("Изменяйте баланс цели через операции.")
+			}
+			if err := saveGoal(ctx, tx, id, *in.Goal, s.now(), false); err != nil {
+				return err
+			}
 		}
 		if before != in.BalanceMinor {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO balance_adjustments(account_id,before_minor,after_minor) VALUES(?,?,?)", id, before, in.BalanceMinor); err != nil {

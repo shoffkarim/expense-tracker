@@ -181,3 +181,23 @@ strong .expense-limit, .balance-banner strong > .expense-limit { font-size: 0.75
 
 .display-settings { display: flex; justify-content: flex-end; margin: 12px 0; }
 .expense-limit { white-space: nowrap; }
+
+/* Goals use the same restrained surfaces as the transaction history. */
+.goal-fields { display: grid; gap: 16px; margin: 16px 0; }
+.goal-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 12px 6px; }
+.goal-amounts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.goal-summary { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 16px 0; }
+.goal-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.goal-chart { margin: 24px 0; padding: 16px; border: 1px solid var(--mantine-color-gray-3); border-radius: 16px; }
+.goal-chart svg { width: 100%; height: auto; min-height: 180px; overflow: visible; }
+.goal-chart circle:focus { outline: none; stroke: currentColor; stroke-width: 3; }
+.goal-legend { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 16px; }
+.goal-month { margin: 24px 0 12px; text-transform: capitalize; }
+.goal-installment { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 18px; margin: 8px 0; border: 1px solid var(--mantine-color-gray-3); border-radius: 12px; }
+.goal-installment p { margin: 6px 0; }
+.goal-paid { background: var(--mantine-color-gray-1); color: var(--mantine-color-gray-7); }
+.goal-overdue { background: var(--mantine-color-red-0); border-color: var(--mantine-color-red-3); }
+.goal-overdue-text { color: var(--mantine-color-red-8); }
+@media (max-width: 600px) { .goal-installment { align-items: flex-start; flex-direction: column; } .goal-chart { padding: 8px; } }
+.goal-chart-plot { overflow-x: auto; }
+.goal-chart-plot svg { display: block; min-width: 720px; }
