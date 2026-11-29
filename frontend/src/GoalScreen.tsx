@@ -1,27 +1,39 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Progress, TextInput, Title, Tooltip } from '@mantine/core';
-import { api, type Account, type GoalInstallment, type GoalInstallments, type GoalView, type Operation, type OperationInput, type Screen } from './api';
+import { api, type Account, type GoalInstallment, type GoalInstallments, type GoalView, type GoalPoint, type Operation, type OperationInput, type Screen } from './api';
 import { AccountForm, OperationForm } from './Forms';
 import { ErrorNotice, Modal, cleanMoneyInput, dateLabel, message, moneyInput, parseMoneyInput, useMoney } from './ui';
 
 export function GoalChart({data}:{data:GoalView}) {
+ return <BalanceChart data={data} deadline={data.config.deadline} targetMinor={data.config.targetMinor}/>;
+}
+
+type BalanceSeries = {actual: GoalPoint[]; forecast: GoalPoint[]; baseline: GoalPoint[]};
+export function BalanceChart({data, deadline, targetMinor}: {data: BalanceSeries; deadline: string; targetMinor?: number}) {
+ const isLoan = targetMinor === undefined;
  const money=useMoney(); const [active,setActive]=useState('');
  const lines=[{name:'Факт',color:'#237d56',points:data.actual,dash:''},{name:'Прогноз',color:'#426bc4',points:data.forecast,dash:'7 5'},{name:'План без пропусков',color:'#969696',points:data.baseline,dash:'2 5'}];
  const all=lines.flatMap(line=>line.points);
  const stamp=(date:string)=>Date.parse(`${date}T00:00:00Z`);
- const dates=all.map(p=>stamp(p.date));dates.push(stamp(data.config.deadline));
+ const dates=all.map(p=>stamp(p.date));dates.push(stamp(deadline));
  const first=dates.reduce((a,b)=>Math.min(a,b),Infinity),last=dates.reduce((a,b)=>Math.max(a,b),first+86400000);
- const values=all.map(p=>p.balanceMinor);const low=values.reduce((a,b)=>Math.min(a,b),0),high=values.reduce((a,b)=>Math.max(a,b),Math.max(data.config.targetMinor,low+1));
+ const values=all.map(p=>p.balanceMinor);const low=values.reduce((a,b)=>Math.min(a,b),0),high=values.reduce((a,b)=>Math.max(a,b),Math.max(targetMinor ?? 0,low+1));
  const x=(date:string)=>65+(stamp(date)-first)/(last-first)*790;
  const y=(amount:number)=>250-(amount-low)/(high-low)*220;
- return <section className="goal-chart" aria-label="График накопления">
+ function linePath(points: GoalPoint[]) {
+  return points.map((point, index) => {
+   const position = `${x(point.date)},${y(point.balanceMinor)}`;
+   return isLoan && index > 0 ? `${x(point.date)},${y(points[index - 1].balanceMinor)} ${position}` : position;
+  }).join(' ');
+ }
+ return <section className="goal-chart" aria-label={isLoan ? 'График погашения' : 'График накопления'}>
  <div className="goal-legend">{lines.map(line=><span key={line.name} style={{color:line.color}}>{line.dash?'┄':'━'} {line.name}</span>)}</div>
- <div className="goal-chart-plot"><svg viewBox="0 0 900 300" role="img" aria-label="Сумма накопления по датам">
+ <div className="goal-chart-plot"><svg viewBox="0 0 900 300" role="img" aria-label={isLoan ? 'Остаток основного долга по датам' : 'Сумма накопления по датам'}>
  {[0,0.5,1].map(f=>{const amount=low+(high-low)*f;return <g key={f}><line x1="65" x2="855" y1={y(amount)} y2={y(amount)} stroke="#ddd"/><text x="60" y={y(amount)-5} fontSize="11" fill="currentColor">{money(Math.round(amount))}</text></g>;})}
- <line x1={x(data.config.deadline)} x2={x(data.config.deadline)} y1="25" y2="250" stroke="#c7853d" strokeDasharray="4 4"/><text x={Math.min(x(data.config.deadline),755)} y="15" fontSize="11" fill="currentColor">Желаемая дата</text>
- <line x1="65" x2="855" y1={y(data.config.targetMinor)} y2={y(data.config.targetMinor)} stroke="#c7853d" strokeDasharray="4 4"/>
- {lines.slice().reverse().map(line=><g key={line.name}><polyline points={line.points.map(p=>`${x(p.date)},${y(p.balanceMinor)}`).join(' ')} fill="none" stroke={line.color} strokeWidth={line.name==='План без пропусков'?1:2} strokeDasharray={line.dash}/>{line.name!=='План без пропусков'&&line.points.filter(p=>p.amountMinor!==0).map((p,i)=>{
- const label=`${line.name}: ${dateLabel(p.date)}, ${money(p.amountMinor)}; накоплено ${money(p.balanceMinor)}`;
+ <line x1={x(deadline)} x2={x(deadline)} y1="25" y2="250" stroke="#c7853d" strokeDasharray="4 4"/><text x={Math.min(x(deadline),755)} y="15" fontSize="11" fill="currentColor">Желаемая дата</text>
+ {targetMinor !== undefined && <line x1="65" x2="855" y1={y(targetMinor)} y2={y(targetMinor)} stroke="#c7853d" strokeDasharray="4 4"/>}
+ {lines.slice().reverse().map(line=><g key={line.name}><polyline points={linePath(line.points)} fill="none" stroke={line.color} strokeWidth={line.name==='План без пропусков'?1:2} strokeDasharray={line.dash}/>{line.name!=='План без пропусков'&&line.points.filter(p=>p.amountMinor!==0).map((p,i)=>{
+ const label=`${line.name}: ${dateLabel(p.date)}, ${money(p.amountMinor)}; ${isLoan ? 'остаток тела' : 'накоплено'} ${money(p.balanceMinor)}`;
  return <Tooltip key={`${p.date}-${i}`} label={label} withinPortal><circle cx={x(p.date)} cy={y(p.balanceMinor)} r="3.5" fill={line.color} tabIndex={0} role="img" aria-label={label} onFocus={()=>setActive(label)} onClick={()=>setActive(label)}><title>{label}</title></circle></Tooltip>;
  })}</g>)}
  <text x="65" y="280" fontSize="12" fill="currentColor">{dateLabel(new Date(first).toISOString().slice(0,10))}</text><text x="855" y="280" textAnchor="end" fontSize="12" fill="currentColor">{dateLabel(new Date(last).toISOString().slice(0,10))}</text>

@@ -85,7 +85,7 @@ export function OperationForm({ operation, initial, screen, onClose, onSaved }: 
   const [amount, setAmount] = useState(operation ? moneyInput(operation.amountMinor) : initial?.amountMinor ? moneyInput(initial.amountMinor) : '');
   const [source, setSource] = useState(operation?.sourceAccountId || initial?.sourceAccountId || 0);
   const [destination, setDestination] = useState(operation?.destinationAccountId || initial?.destinationAccountId || 0);
-  const [category, setCategory] = useState(operation?.categoryId || 0);
+  const [category, setCategory] = useState(operation?.categoryId || initial?.categoryId || 0);
   const [description, setDescription] = useState(operation?.description || '');
   const [tags, setTags] = useState<string[]>(operation?.tags || []);
   const [comment, setComment] = useState(operation?.comment || '');

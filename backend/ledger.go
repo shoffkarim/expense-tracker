@@ -29,6 +29,15 @@ type Operation struct {
 
 const operationColumns = `id,kind,date,amount_minor,COALESCE(source_account_id,0),COALESCE(destination_account_id,0),COALESCE(category_id,0),description,comment,COALESCE(import_id,0),source_page,row_number`
 
+type operationClockKey struct{}
+
+func operationTime(ctx context.Context) time.Time {
+	if now, ok := ctx.Value(operationClockKey{}).(time.Time); ok {
+		return now
+	}
+	return time.Now()
+}
+
 type scanner interface{ Scan(...any) error }
 
 func scanOperation(row scanner) (Operation, error) {
@@ -88,10 +97,7 @@ func validateOperation(ctx context.Context, tx *sql.Tx, in OperationInput, old *
 			if err := tx.QueryRowContext(ctx, "SELECT start_date FROM goals WHERE account_id=?", id).Scan(&start); err != nil {
 				return err
 			}
-			now := time.Now()
-			if value, ok := ctx.Value(goalClockKey{}).(time.Time); ok {
-				now = value
-			}
+			now := operationTime(ctx)
 			if in.Date < start || in.Date > now.Format("2006-01-02") {
 				return invalid("Дата операции цели должна быть между датой создания цели и сегодняшним днём.")
 			}
@@ -104,11 +110,16 @@ func validateOperation(ctx context.Context, tx *sql.Tx, in OperationInput, old *
 	if in.CategoryID > 0 {
 		var kind string
 		var archived bool
-		if err := tx.QueryRowContext(ctx, "SELECT kind,archived FROM categories WHERE id=?", in.CategoryID).Scan(&kind, &archived); err != nil {
+		var loanStart sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT c.kind,c.archived,l.start_date
+			FROM categories c LEFT JOIN loans l ON l.category_id=c.id WHERE c.id=?`, in.CategoryID).Scan(&kind, &archived, &loanStart); err != nil {
 			if err == sql.ErrNoRows {
 				return invalid("Выбранная категория не найдена.")
 			}
 			return err
+		}
+		if loanStart.Valid && (in.Date < loanStart.String || in.Date > operationTime(ctx).Format(loanDateLayout)) {
+			return invalid("Дата платежа по кредиту должна быть между датой начального остатка и сегодняшним днём.")
 		}
 		if kind != in.Kind {
 			return invalid("Тип категории не соответствует операции.")
@@ -210,7 +221,7 @@ func insertOperation(ctx context.Context, tx *sql.Tx, in OperationInput, importI
 }
 
 func (s *Store) saveOperation(ctx context.Context, id int64, in OperationInput) (int64, error) {
-	ctx = context.WithValue(ctx, goalClockKey{}, s.now())
+	ctx = context.WithValue(ctx, operationClockKey{}, s.now())
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if id == 0 {
 			var err error

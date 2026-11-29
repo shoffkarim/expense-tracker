@@ -1,3 +1,4 @@
+import { LoanForm } from './LoanScreen';
 import { LimitAmount, TotalLimitForm } from './Limits';
 import { TileCarousel } from './TileCarousel';
 import { ActionIcon, Title, Button, Switch } from '@mantine/core';
@@ -9,7 +10,7 @@ import { type Account, type Category, type Operation, type Screen } from './api'
 import { AccountForm, CategoryForm, OperationForm } from './Forms';
 import { Icon, useMoney } from './ui';
 
-type Editor = { type: 'account'; value?: Account } | { type: 'category'; kind: 'expense' | 'income'; value?: Category } | { type: 'operation'; value?: Operation };
+type Editor = { type: 'loan' } | { type: 'account'; value?: Account } | { type: 'category'; kind: 'expense' | 'income'; value?: Category } | { type: 'operation'; value?: Operation };
 export function Dashboard({ screen, onChanged }: { screen: Screen; onChanged: (notice: string) => void }) {
   const money = useMoney();
   const [limitEditor,setLimitEditor]=useState(false);
@@ -25,7 +26,7 @@ export function Dashboard({ screen, onChanged }: { screen: Screen; onChanged: (n
   async function reorder(group:string,from:number,to:number) {
     if(saving)return;
     const all=sorted<Account | Category>(group==='accounts'?screen.accounts:screen.categories.filter(c=>c.kind===group),group);
-    const visible=all.filter(item=>group==='accounts'?!item.archived:!item.archived||('amountMinor' in item && item.amountMinor!==0)).map(item=>item.id);
+    const visible=all.filter(item=>group==='accounts'?!item.archived:!item.archived||('amountMinor' in item && (item.amountMinor!==0 || item.loanPrincipalMinor !== undefined))).map(item=>item.id);
     const start=visible.indexOf(from),end=visible.indexOf(to);
     if(start<0||end<0||start===end)return;
     visible.splice(end,0,visible.splice(start,1)[0]);
@@ -58,17 +59,18 @@ export function Dashboard({ screen, onChanged }: { screen: Screen; onChanged: (n
       </SortableCard>)}</TileCarousel></SortableGroup> : <div className="empty-result"><Icon name="wallet" color="#658c73" /><Title order={3}>Начните с первого счёта</Title><p>Добавьте карту или кошелёк и укажите начальный остаток.</p><Button type="button" className="primary-button" onClick={() => setEditor({ type: 'account' })}>Создать счёт</Button></div>}
     </section>
     {(['expense', 'income'] as const).map(kind => {
-      const categories = sorted(screen.categories,kind).filter(c => c.kind === kind && (!c.archived || c.amountMinor !== 0));
+      const categories = sorted(screen.categories,kind).filter(c => c.kind === kind && (!c.archived || c.amountMinor !== 0 || c.loanPrincipalMinor !== undefined));
       return <section className="dashboard-section" key={kind} aria-labelledby={`${kind}-title`}>
-        <div className="section-heading"><div><Title order={2} id={`${kind}-title`}>{kind === 'expense' ? 'Расходы' : 'Доходы'}</Title><p className="month-label">{monthLabel}</p></div><Button type="button" variant="subtle" className="text-button" onClick={() => setEditor({ type: 'category', kind })}>+ Категория</Button></div>
+        <div className="section-heading"><div><Title order={2} id={`${kind}-title`}>{kind === 'expense' ? 'Расходы' : 'Доходы'}</Title><p className="month-label">{monthLabel}</p></div><div className="goal-actions"><Button type="button" variant="subtle" className="text-button" onClick={() => setEditor({ type: 'category', kind })}>+ Категория</Button>{kind === 'expense' && <Button variant="subtle" onClick={() => setEditor({ type: 'loan' })}>+ Новый кредит</Button>}</div></div>
         <SortableGroup carousel ids={categories.map(c=>c.id)} disabled={saving} onMove={(from,to)=>void reorder(kind,from,to)}><TileCarousel>{categories.map((c,index) => <SortableCard id={c.id} index={index} disabled={saving} key={c.id} className={`category-card ${c.archived ? 'archived' : ''}`}>
           <div className="card-top"><Icon name={c.icon} color={c.color} />{!c.archived && <ActionIcon type="button" variant="subtle" className="icon-button edit-category card-edit" aria-label={`Редактировать категорию ${c.name}`} onClick={() => setEditor({ type: 'category', kind, value: c })}>···</ActionIcon>}</div>
-          <a draggable={false} title={c.name} className="card-name card-link" href={`#/history?categoryId=${c.id}`} aria-label={`Операции по категории ${c.name}`}>{c.name}{c.archived && <small>В архиве</small>}</a><strong>{kind === 'expense' ? <LimitAmount amount={c.amountMinor} limit={c.monthlyLimitMinor}/> : money(c.amountMinor)}</strong>
+          <a draggable={false} title={c.name} className="card-name card-link" href={c.loanPrincipalMinor === undefined ? `#/history?categoryId=${c.id}` : `#/loans/${c.id}`} aria-label={c.loanPrincipalMinor === undefined ? `Операции по категории ${c.name}` : `Кредит ${c.name}`}>{c.name}{c.archived && <small>В архиве</small>}</a><strong>{kind === 'expense' ? <LimitAmount amount={c.amountMinor} limit={c.monthlyLimitMinor}/> : money(c.amountMinor)}</strong>{c.loanPrincipalMinor !== undefined && <small>Остаток долга · {money(c.loanPrincipalMinor)}</small>}
         </SortableCard>)}</TileCarousel></SortableGroup>
         {!categories.length && <p className="muted">Категорий пока нет. Добавьте первую.</p>}
       </section>;
     })}
     {limitEditor && <TotalLimitForm limit={screen.monthlyLimitMinor} onClose={()=>setLimitEditor(false)} onSaved={onChanged}/>}
+    {editor?.type === 'loan' && <LoanForm onClose={() => setEditor(null)} onSaved={onChanged} />}
     {editor?.type === 'account' && <AccountForm account={editor.value} onClose={() => setEditor(null)} onSaved={onChanged} />}
     {editor?.type === 'category' && <CategoryForm category={editor.value} kind={editor.kind} onClose={() => setEditor(null)} onSaved={onChanged} />}
     {editor?.type === 'operation' && <OperationForm operation={editor.value} screen={screen} onClose={() => setEditor(null)} onSaved={onChanged} />}

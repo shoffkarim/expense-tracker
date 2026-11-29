@@ -146,7 +146,7 @@ func TestGoalsMigrationPreservesExistingLedger(t *testing.T) {
 	a := account(t, s, "Карта", 1000)
 	b := account(t, s, "Кошелёк", 0)
 	operation(t, s, OperationInput{Kind: "transfer", Date: "2026-10-20", AmountMinor: 100, SourceAccountID: a, DestinationAccountID: b})
-	if _, err := s.db.Exec("DROP TABLE goal_payment_allocations; DROP TABLE goal_overrides; DROP TABLE goal_schedules; DROP TABLE goals; ALTER TABLE accounts DROP COLUMN type; PRAGMA user_version=6"); err != nil {
+	if _, err := s.db.Exec("DROP TABLE loans; DROP TABLE goal_payment_allocations; DROP TABLE goal_overrides; DROP TABLE goal_schedules; DROP TABLE goals; ALTER TABLE accounts DROP COLUMN type; PRAGMA user_version=6"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.migrate(); err != nil {

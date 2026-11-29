@@ -73,11 +73,15 @@ func (s *Store) migrate() error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version > 8 {
+		if version > 9 {
 			return errors.New("база создана более новой версией приложения")
 		}
-		if version == 8 {
+		if version == 9 {
 			return nil
+		}
+		if version == 8 {
+			_, err := tx.Exec(loansSchema)
+			return err
 		}
 		if version == 7 {
 			_, err := tx.Exec(goalAllocationsSchema)
@@ -145,7 +149,7 @@ func (s *Store) migrate() error {
 	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 8 {
+	if version < 9 {
 		return s.migrate()
 	}
 	return nil
@@ -187,15 +191,16 @@ type AccountInput struct {
 	BalanceMinor      int64         `json:"balanceMinor"`
 }
 type Category struct {
-	MonthlyLimitMinor *int64 `json:"monthlyLimitMinor"`
-	DashboardPosition int64  `json:"dashboardPosition"`
-	ID                int64  `json:"id"`
-	Kind              string `json:"kind"`
-	Name              string `json:"name"`
-	Color             string `json:"color"`
-	Icon              string `json:"icon"`
-	Archived          bool   `json:"archived"`
-	AmountMinor       int64  `json:"amountMinor"`
+	LoanPrincipalMinor *int64 `json:"loanPrincipalMinor,omitempty"`
+	MonthlyLimitMinor  *int64 `json:"monthlyLimitMinor"`
+	DashboardPosition  int64  `json:"dashboardPosition"`
+	ID                 int64  `json:"id"`
+	Kind               string `json:"kind"`
+	Name               string `json:"name"`
+	Color              string `json:"color"`
+	Icon               string `json:"icon"`
+	Archived           bool   `json:"archived"`
+	AmountMinor        int64  `json:"amountMinor"`
 }
 type CategoryInput struct {
 	MonthlyLimitMinor OptionalLimit `json:"monthlyLimitMinor"`
@@ -226,7 +231,8 @@ func validAppearance(name, color, icon string) error {
 }
 
 func (s *Store) screen(ctx context.Context, activeOnly bool) (Screen, error) {
-	out := Screen{Month: s.now().Format("2006-01"), Accounts: []Account{}, Categories: []Category{}}
+	now := s.now()
+	out := Screen{Month: now.Format("2006-01"), Accounts: []Account{}, Categories: []Category{}}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, "SELECT id,name,color,icon,initial_balance_minor,balance_minor,archived,dashboard_position,monthly_limit_minor,type FROM accounts ORDER BY archived,id")
 		if err != nil {
@@ -254,15 +260,16 @@ func (s *Store) screen(ctx context.Context, activeOnly bool) (Screen, error) {
 		if err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT c.id,c.kind,c.name,c.color,c.icon,c.archived,COALESCE(m.amount_minor,0),c.dashboard_position,c.monthly_limit_minor
-			FROM categories c LEFT JOIN category_months m ON m.category_id=c.id AND m.month=? ORDER BY c.archived,c.id`, out.Month)
+		rows, err = tx.QueryContext(ctx, `SELECT c.id,c.kind,c.name,c.color,c.icon,c.archived,COALESCE(m.amount_minor,0),c.dashboard_position,c.monthly_limit_minor,CASE WHEN ? THEN NULL ELSE l.initial_minor END
+			FROM categories c LEFT JOIN category_months m ON m.category_id=c.id AND m.month=?
+			LEFT JOIN loans l ON l.category_id=c.id ORDER BY c.archived,c.id`, activeOnly, out.Month)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var c Category
-			if err = rows.Scan(&c.ID, &c.Kind, &c.Name, &c.Color, &c.Icon, &c.Archived, &c.AmountMinor, &c.DashboardPosition, &c.MonthlyLimitMinor); err != nil {
+			if err = rows.Scan(&c.ID, &c.Kind, &c.Name, &c.Color, &c.Icon, &c.Archived, &c.AmountMinor, &c.DashboardPosition, &c.MonthlyLimitMinor, &c.LoanPrincipalMinor); err != nil {
 				return err
 			}
 			if !activeOnly || !c.Archived {
@@ -273,6 +280,19 @@ func (s *Store) screen(ctx context.Context, activeOnly bool) (Screen, error) {
 			return err
 		}
 		rows.Close()
+		today := now.Format(loanDateLayout)
+		for i := range out.Categories {
+			category := &out.Categories[i]
+			if category.LoanPrincipalMinor == nil {
+				continue
+			}
+			terms, payments, err := loadLoan(ctx, tx, category.ID, today)
+			if err != nil {
+				return err
+			}
+			balance := simulateLoan(terms, payments, today, nil)
+			category.LoanPrincipalMinor = &balance.principal
+		}
 		if err := tx.QueryRowContext(ctx, "SELECT monthly_limit_minor FROM settings WHERE id=1").Scan(&out.MonthlyLimitMinor); err != nil {
 			return err
 		}
@@ -425,11 +445,8 @@ func (s *Store) saveCategory(ctx context.Context, id int64, in CategoryInput) (i
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if id == 0 {
-			result, err := tx.ExecContext(ctx, "INSERT INTO categories(kind,name,color,icon) VALUES(?,?,?,?)", in.Kind, strings.TrimSpace(in.Name), in.Color, in.Icon)
-			if err != nil {
-				return err
-			}
-			id, err = result.LastInsertId()
+			var err error
+			id, err = insertCategory(ctx, tx, in.Kind, in.Name, in.Color, in.Icon)
 			if err != nil {
 				return err
 			}

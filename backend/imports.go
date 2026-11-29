@@ -239,7 +239,7 @@ func checkImport(ctx context.Context, tx *sql.Tx, in ImportInput) (ImportCheck, 
 }
 
 func (s *Store) checkImport(ctx context.Context, in ImportInput) (ImportCheck, error) {
-	ctx = context.WithValue(ctx, goalClockKey{}, s.now())
+	ctx = context.WithValue(ctx, operationClockKey{}, s.now())
 	out := ImportCheck{}
 	if err := validateImport(in); err != nil {
 		return out, err
@@ -276,7 +276,7 @@ func importOperation(accountID int64, row ImportRow) (OperationInput, error) {
 }
 
 func (s *Store) saveImport(ctx context.Context, in ImportInput) (ImportResult, error) {
-	ctx = context.WithValue(ctx, goalClockKey{}, s.now())
+	ctx = context.WithValue(ctx, operationClockKey{}, s.now())
 	out := ImportResult{}
 	if err := validateImport(in); err != nil {
 		return out, err

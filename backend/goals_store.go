@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-type goalClockKey struct{}
-
 const goalsSchema = `ALTER TABLE accounts ADD COLUMN type TEXT NOT NULL DEFAULT 'regular' CHECK(type IN ('regular','goal'));
 CREATE TABLE goals(account_id INTEGER PRIMARY KEY REFERENCES accounts(id), start_date TEXT NOT NULL, config TEXT NOT NULL);
 CREATE TABLE goal_schedules(account_id INTEGER NOT NULL REFERENCES goals(account_id), effective_date TEXT NOT NULL, schedule TEXT NOT NULL, PRIMARY KEY(account_id,effective_date));
