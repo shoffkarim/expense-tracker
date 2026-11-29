@@ -708,6 +708,52 @@ test('analytics month navigation, filters, all time and reset', async () => {
  assert.ok(document.querySelector('[aria-label="Следующий месяц"]'));
 });
 
+test('analytics tabs share filters and expense columns open filtered history', async () => {
+  const defaultResponder = respond;
+  const dates = { from: '2026-10-03', to: '2026-10-03' };
+  respond = async (url, options, request) => {
+    if (url.startsWith('/api/analytics?')) return ok({ totalMinor: 0, categories: [] });
+    if (url.startsWith('/api/analytics/charts?')) return ok({
+      granularity: 'day',
+      expenses: [{ ...dates, amountMinor: 100 }],
+      monthly: [{ ...dates, incomeMinor: 250, expenseMinor: 100 }],
+      cumulative: [{ date: dates.from, amountMinor: 160 }],
+      comparison: {
+        current: dates,
+        previous: { from: '2026-09-01', to: '2026-09-30' },
+        categories: [{ categoryId: 1, name: 'Еда', archived: false, currentMinor: 100, previousMinor: 0 }],
+      },
+    });
+    return defaultResponder(url, options, request);
+  };
+  await navigate('#/analytics');
+  await render(h(App));
+  const latest = path => new URL(requests.filter(r => r.url.startsWith(path + '?')).at(-1).url, 'http://localhost').searchParams;
+  await click(document.querySelector('button[aria-label="Предыдущий месяц"]'));
+  const monthStart = latest('/api/analytics').get('from');
+  await change(field('Счёт'), '1');
+  await click(button('Динамика'));
+  assert.equal(latest('/api/analytics/charts').get('accountId'), '1');
+  assert.equal(latest('/api/analytics/charts').get('from'), monthStart);
+  assert.match(document.querySelector('.analytics-column[role=img]').getAttribute('aria-label'), /Разница 1,50/);
+  const link = document.querySelector('a.analytics-column').getAttribute('href');
+  await click(button('Лимит'));
+  assert.match(document.querySelector('.analytics-cards').textContent, /Все счета/);
+  assert.match(document.querySelector('.analytics-cards').textContent, /Общий месячный лимит не задан/);
+  assert.match(document.querySelector('.analytics-comparison').textContent, /Еда/);
+  await click(button('За все время'));
+  assert.equal(latest('/api/analytics/charts').get('from'), '');
+  await click(button('По месяцам'));
+  assert.equal(latest('/api/analytics/charts').get('from'), monthStart);
+  await navigate(link);
+  assert.equal(latest('/api/transactions').get('accountId'), '1');
+  assert.equal(latest('/api/transactions').get('from'), dates.from);
+  assert.equal(latest('/api/transactions').get('to'), dates.to);
+  assert.equal(latest('/api/transactions').get('kind'), 'expense');
+  await change(field('Тип операции'), '');
+  assert.equal(latest('/api/transactions').get('kind'), '');
+});
+
 test('donut retains zero categories and legend activates only positive sectors', async () => {
  const { CategoryDonut, categoryColors } = await import('../src/CategoryDonut.tsx');
  const categories=Array.from({length:30},(_,i)=>({...base.categories[0],id:i+1,name:'Категория '+i,color:i%2?'#C87946':'#c87946',archived:i===1}));

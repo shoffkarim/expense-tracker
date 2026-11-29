@@ -1,14 +1,24 @@
 import { Title, UnstyledButton, Button } from '@mantine/core';
-import { OperationFilters } from './OperationFilters';
+import { OperationFilters, type OperationFilter } from './OperationFilters';
+import { Choice } from './Controls';
 import { TagLabels } from './Tags';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, type History, type Operation, type Screen } from './api';
 import { OperationForm } from './Forms';
 import { ErrorNotice, dateLabel, message, useMoney } from './ui';
 
-export function HistoryScreen({ screen, onChanged, initialFilter }: { initialFilter?: { accountId: string; categoryId: string; tag?: string }; screen: Screen; onChanged: (notice: string) => void }) {
+type HistoryFilter = OperationFilter & { kind: string };
+
+export function HistoryScreen({ screen, onChanged, initialFilter }: { initialFilter?: Partial<HistoryFilter>; screen: Screen; onChanged: (notice: string) => void }) {
   const money = useMoney();
-  const [filter, setFilter] = useState({ accountId: initialFilter?.accountId || '', categoryId: initialFilter?.categoryId || '', tag: initialFilter?.tag || '', from: '', to: '' });
+  const [filter, setFilter] = useState<HistoryFilter>({
+    accountId: initialFilter?.accountId ?? '',
+    categoryId: initialFilter?.categoryId ?? '',
+    tag: initialFilter?.tag ?? '',
+    from: initialFilter?.from ?? '',
+    to: initialFilter?.to ?? '',
+    kind: initialFilter?.kind ?? '',
+  });
   const [tags, setTags] = useState<string[]>([]);
   useEffect(() => { const c=new AbortController(); api<string[]>('/tags','GET',undefined,c.signal).then(setTags).catch(()=>{}); return ()=>c.abort(); }, [screen]);
   const [history, setHistory] = useState<History | null>(null);
@@ -58,7 +68,14 @@ export function HistoryScreen({ screen, onChanged, initialFilter }: { initialFil
   return <>
     <section className="dashboard-section" aria-labelledby="history-title">
       <div className="section-heading"><div><Title order={1} id="history-title">История операций</Title><p>Все даты, включая архивные счета и категории</p></div><span className="count">{history?.total ?? '—'}</span></div>
-      <OperationFilters filter={filter} updateFilter={updateFilter} screen={screen} tags={tags} />
+      <OperationFilters filter={filter} updateFilter={updateFilter} screen={screen} tags={tags}>
+        <Choice label="Тип операции" className="field" value={filter.kind} onChange={e => updateFilter('kind', e.target.value)}>
+          <option value="">Все операции</option>
+          <option value="expense">Расходы</option>
+          <option value="income">Доходы</option>
+          <option value="transfer">Переводы</option>
+        </Choice>
+      </OperationFilters>
       <ErrorNotice error={error} />{error && <Button type="button" variant="subtle" className="text-button" onClick={() => setRetry(v => v + 1)}>Повторить загрузку</Button>}
       {loading && <p className="loading-note" role="status">Загружаем историю…</p>}<div className="history-list">{history?.transactions.map((o, index, rows) => <Fragment key={o.id}>
         {index > 0 && o.date.slice(0, 7) !== rows[index - 1].date.slice(0, 7) && <Title order={2} className="history-month">{monthLabel(o.date)}</Title>}

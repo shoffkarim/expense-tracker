@@ -277,6 +277,7 @@ type HistoryFilter struct {
 	AccountID, CategoryID int64
 	From, To              string
 	Tag                   string
+	Kind                  string
 	Page                  int
 }
 type History struct {
@@ -288,7 +289,8 @@ type History struct {
 
 func (s *Store) history(ctx context.Context, f HistoryFilter) (History, error) {
 	out := History{Transactions: []Operation{}, Page: f.Page, PageSize: 20}
-	if f.Page < 1 || f.Page > 1000000 || f.AccountID < 0 || f.CategoryID < 0 || (f.From != "" && !validDate(f.From)) || (f.To != "" && !validDate(f.To)) || (f.From != "" && f.To != "" && f.From > f.To) {
+	if f.Page < 1 || f.Page > 1000000 || f.AccountID < 0 || f.CategoryID < 0 || (f.From != "" && !validDate(f.From)) || (f.To != "" && !validDate(f.To)) || (f.From != "" && f.To != "" && f.From > f.To) ||
+		(f.Kind != "" && f.Kind != "expense" && f.Kind != "income" && f.Kind != "transfer") {
 		return out, invalid("Некорректные параметры истории.")
 	}
 	clause, args := transactionConditions(f)
@@ -334,6 +336,10 @@ func transactionConditions(f HistoryFilter) (string, []any) {
 	if f.CategoryID != 0 {
 		where = append(where, "category_id=?")
 		args = append(args, f.CategoryID)
+	}
+	if f.Kind != "" {
+		where = append(where, "transactions.kind=?")
+		args = append(args, f.Kind)
 	}
 	if f.Tag != "" {
 		where = append(where, "EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags tg ON tg.id=tt.tag_id WHERE tt.transaction_id=transactions.id AND tg.key=?)")

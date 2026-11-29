@@ -72,7 +72,7 @@ type OperationInput = {
 
 `DELETE /transactions/{id}` отменяет влияние операции на балансы/итоги, помечает удалённой и возвращает `{ok:true}`. Повторное удаление возвращает `404`.
 
-`GET /transactions?accountId=&categoryId=&from=&to=&page=1`: фильтры необязательны; даты включительны. Ответ `{transactions, total, page, pageSize:20}`. Каждая операция содержит `OperationInput`, `id` и при наличии `importId`, `sourcePage`, `rowNumber`. Порядок: дата по убыванию, затем ID по убыванию. Удалённые записи исключены.
+`GET /transactions?accountId=&categoryId=&from=&to=&kind=&page=1`: фильтры необязательны, даты включительны. `kind` принимает `expense`, `income` или `transfer`. Ответ `{transactions, total, page, pageSize:20}`. Каждая операция содержит `OperationInput`, `id` и при наличии `importId`, `sourcePage`, `rowNumber`. Порядок: дата по убыванию, затем ID по убыванию. Удалённые записи исключены.
 
 ## Парсинг PDF
 
@@ -169,6 +169,39 @@ type ImportCheck = {
 Ответ: `{totalMinor, categories: [{categoryId, name, color, amountMinor}]}`.
 Суммы в копейках, категории по убыванию суммы. Переводы и удалённые операции
 исключены, архивные категории включены. Неверные фильтры возвращают 400.
+
+### GET /api/analytics/charts
+
+Необязательные параметры `accountId`, `from`, `to`. Даты включительны,
+неверные фильтры возвращают 400. Суммы в целых копейках. Переводы и
+удалённые операции исключены.
+
+```ts
+type Period = { from: string; to: string }; // YYYY-MM-DD
+type AnalyticsCharts = {
+  granularity: 'day' | 'week' | 'month' | 'year';
+  expenses: (Period & { amountMinor: number })[];
+  monthly: (Period & { incomeMinor: number; expenseMinor: number })[];
+  cumulative: { date: string; amountMinor: number }[];
+  comparison: {
+    current: Period;
+    previous: Period | null;
+    categories: { categoryId: number; name: string; archived: boolean; currentMinor: number; previousMinor: number }[];
+  };
+};
+```
+
+`expenses` следует диапазону фильтра. При открытых границах он использует
+первую или последнюю дату расходов по выбранному счёту. Интервалы по краям
+обрезаются по границам периода. Недели начинаются в понедельник.
+
+Остальные графики используют месяц `to`, затем `from`, затем текущий месяц
+по локальному времени сервера. `monthly` содержит до шести месяцев включительно,
+начиная не ранее января 1900 года. В текущем месяце данные ограничены
+сегодняшней датой, а сравнение с предыдущим месяцем — тем же числом дней,
+но не далее его конца. `cumulative` содержит суммы с начала месяца по
+всем счетам. `comparison.categories` учитывает выбранный счёт и сортируется
+по убыванию абсолютного изменения суммы. `previous` равен `null` для января 1900 года.
 
 Парсер PDF автоматически различает «Выписку по договору», «Справку о движении средств» и рублёвую «Выписку по платёжному счёту» Сбера. Параметр банка не требуется; неизвестный или неоднозначный шаблон возвращает HTTP 422. Контракт результата одинаков: `sourcePage` — физическая страница (с 1), `rowNumber` — номер операции внутри страницы (с 1). Банковская категория Сбера не включается в описание и не назначает категорию приложения.
 

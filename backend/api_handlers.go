@@ -150,6 +150,20 @@ func registerDataAPI(mux *http.ServeMux, s *Store) {
 		out, err := s.analytics(r.Context(), HistoryFilter{AccountID: a, CategoryID: c, Tag: q.Get("tag"), From: q.Get("from"), To: q.Get("to")}, kind)
 		jsonResult(w, out, err)
 	})
+	mux.HandleFunc("GET /api/analytics/charts", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		filter := HistoryFilter{From: query.Get("from"), To: query.Get("to")}
+		if value := query.Get("accountId"); value != "" {
+			account, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				fail(w, 400, "Некорректные фильтры аналитики.")
+				return
+			}
+			filter.AccountID = account
+		}
+		out, err := s.analyticsCharts(r.Context(), filter)
+		jsonResult(w, out, err)
+	})
 	mux.HandleFunc("GET /api/transactions", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		parse := func(key string, defaultValue int64) (int64, error) {
@@ -165,7 +179,7 @@ func registerDataAPI(mux *http.ServeMux, s *Store) {
 			fail(w, 400, "Некорректные фильтры истории.")
 			return
 		}
-		out, err := s.history(r.Context(), HistoryFilter{AccountID: account, CategoryID: category, Tag: query.Get("tag"), From: query.Get("from"), To: query.Get("to"), Page: int(page)})
+		out, err := s.history(r.Context(), HistoryFilter{AccountID: account, CategoryID: category, Tag: query.Get("tag"), Kind: query.Get("kind"), From: query.Get("from"), To: query.Get("to"), Page: int(page)})
 		jsonResult(w, out, err)
 	})
 	mux.HandleFunc("GET /api/transactions/{id}", func(w http.ResponseWriter, r *http.Request) {
